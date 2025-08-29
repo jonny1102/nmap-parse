@@ -2,4 +2,4 @@ bs4
 colorama
 tabulate
 cmd2
-IPy
+ipy
