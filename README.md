@@ -12,9 +12,11 @@ nmap-parse is a Python 3 command line nmap XML parser. The default use of the to
 ## Installation
 Requires Python 3.10+. The recommended way to install is with [pipx](https://pipx.pypa.io) or [uv](https://docs.astral.sh/uv/), which puts the `nmap-parse` command on your path in its own isolated environment:
 
-    pipx install git+https://github.com/jonny1102/nmap-parse.git
+    pipx install nmap-parse
     # or
-    uv tool install git+https://github.com/jonny1102/nmap-parse.git
+    uv tool install nmap-parse
+
+To upgrade an existing install, use `pipx upgrade nmap-parse` or `uv tool upgrade nmap-parse`. To install the latest unreleased code, use `pipx install git+https://github.com/jonny1102/nmap-parse.git`.
 
 To run from a clone instead:
 
