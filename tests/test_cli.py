@@ -35,7 +35,7 @@ def test_iplist_with_port_filter_raw(scan_a, scan_b):
 def test_directory_input(scan_a):
     from conftest import FIXTURES
     result = run("-R", "-a", str(FIXTURES))
-    assert result.stdout.split() == ["10.0.0.5", "10.0.0.10", "2001:db8::1"]
+    assert result.stdout.split() == ["10.0.0.5", "10.0.0.10", "10.0.0.20", "2001:db8::1"]
 
 
 def test_invalid_port_filter(scan_a):
@@ -59,3 +59,16 @@ def test_execute_command_refuses_invalid_ip(bad_ip, capsys):
     assert "PWNED" not in captured.out
     assert "hello" not in captured.out
     assert "Refusing to run command" in captured.err
+
+
+def test_tcpwrapped_and_open_filtered_flags(scan_a):
+    result = run("-l", "--open-filtered", scan_a)
+    assert "tcp:[80,443,8080(tw)]  udp:[161(of)]" in result.stdout
+    result = run("-R", "-l", "--tcpwrapped", "hide", scan_a)
+    assert "tcp:[80,443]" in result.stdout
+    assert run("--tcpwrapped", "bogus", scan_a).returncode == 2
+
+
+def test_summary_counts_tcpwrapped_only_hosts(scan_c):
+    result = run(scan_c)
+    assert "Hosts with only tcpwrapped ports: 1" in result.stdout

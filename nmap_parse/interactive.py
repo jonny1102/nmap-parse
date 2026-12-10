@@ -14,6 +14,12 @@ from nmap_parse import common
 from nmap_parse import nmap
 
 class TerminalBase(cmd2.Cmd):
+    def pfeedback(self, *args, **kwargs):
+        # Headings and other friendly output are suppressed in raw mode
+        if getattr(self, 'raw', False):
+            return
+        super().pfeedback(*args, **kwargs)
+
     def printTextOutput(self, textOutput):
         for line in textOutput.entries:
             if(line.output == constants.TEXT_NORMAL):
@@ -21,7 +27,7 @@ class TerminalBase(cmd2.Cmd):
             elif(line.output == constants.TEXT_ERROR):
                 self.perror(line.getText())
             #elif (not self.quiet) and (not self.redirecting) and settings.printHumanFriendlyText:
-            elif (not self.quiet) and settings.printHumanFriendlyText:
+            elif (not self.quiet) and (not getattr(self, 'raw', False)) and settings.printHumanFriendlyText:
                 if(line.output == constants.TEXT_FRIENDLY):
                     self.pfeedback(line.getText())
                 elif(line.output == constants.TEXT_SUCCESS):
@@ -43,8 +49,10 @@ class NmapTerminal(TerminalBase):
     only_up = True
     verbose = True
     raw = False
+    tcpwrapped = constants.TCPWRAPPED_SHOW
+    open_filtered = False
 
-    settable = [constants.OPT_INCLUDE_PORTS, constants.OPT_INCLUDE_HOSTNAME, constants.OPT_SERVICE_FILTER, constants.OPT_PORT_FILTER, constants.OPT_HOST_FILTER, constants.OPT_UP, constants.OPT_HAVE_PORTS, constants.OPT_VERBOSE, constants.OPT_RAW]
+    settable = [constants.OPT_INCLUDE_PORTS, constants.OPT_INCLUDE_HOSTNAME, constants.OPT_SERVICE_FILTER, constants.OPT_PORT_FILTER, constants.OPT_HOST_FILTER, constants.OPT_UP, constants.OPT_HAVE_PORTS, constants.OPT_VERBOSE, constants.OPT_RAW, constants.OPT_TCPWRAPPED, constants.OPT_OPEN_FILTERED]
 
     prompt = '\n\033[4m\033[1;30mnmap-parse\033[1;30m\033[0m\033[1;30m >\033[0;m '
     intro = """\nWelcome to nmap parse! Type ? to list commands
@@ -68,7 +76,12 @@ class NmapTerminal(TerminalBase):
         self.add_settable(cmd2.Settable(constants.OPT_UP, bool, "When enabled, any hosts which were down will be excluded from output  [ True / False ]", self))
         self.add_settable(cmd2.Settable(constants.OPT_HAVE_PORTS, bool, "When enabled, hosts with no open ports are excluded from output  [ True / False ]", self))
         self.add_settable(cmd2.Settable(constants.OPT_VERBOSE, bool, "Shows verbose service information  [ True / False ]", self))
-        self.add_settable(cmd2.Settable(constants.OPT_RAW, bool, "Shows raw output (no headings)  [ True / False ]", self))
+        self.add_settable(cmd2.Settable(constants.OPT_RAW, bool, "Shows raw output (no headings or port markers)  [ True / False ]", self))
+        self.add_settable(cmd2.Settable(constants.OPT_TCPWRAPPED, str, "How tcpwrapped ports are treated: shown marked (tw), hidden, or only those shown  [ show / hide / only ]", self, choices=constants.TCPWRAPPED_OPTIONS))
+        self.add_settable(cmd2.Settable(constants.OPT_OPEN_FILTERED, bool, "When enabled, open|filtered ports (usually UDP) are included, marked (of)  [ True / False ]", self))
+
+        # 'ls' works as a hidden alias for 'list'
+        self.hidden_commands.append('ls')
 
     #region Completion Methods
     def complete_unset(self, text, line, begidx, endidx):
@@ -191,14 +204,18 @@ class NmapTerminal(TerminalBase):
 
     @cmd2.with_category(CMD_CAT_NMAP)
     def do_list(self, inp):
-        '''List all IP's matching filter'''
-        consoleOutput = helpers.getHostListOutput(self.nmapOutput, includePorts=self.include_ports, filters=self.getFilters(), includeHostname=self.include_hostname, isTable=False)
+        '''List all IP's matching filter (alias: ls)'''
+        consoleOutput = helpers.getHostListOutput(self.nmapOutput, includePorts=self.include_ports, filters=self.getFilters(), includeHostname=self.include_hostname, isTable=False, markPorts=not self.raw)
         self.printTextOutput(consoleOutput)
+
+    def do_ls(self, inp):
+        '''Alias for list'''
+        return self.do_list(inp)
 
     @cmd2.with_category(CMD_CAT_NMAP)
     def do_tlist(self, inp):
         '''List all IP's matching filter as table'''
-        consoleOutput = helpers.getHostListOutput(self.nmapOutput, includePorts=self.include_ports, filters=self.getFilters(), includeHostname=self.include_hostname, isTable=True)
+        consoleOutput = helpers.getHostListOutput(self.nmapOutput, includePorts=self.include_ports, filters=self.getFilters(), includeHostname=self.include_hostname, isTable=True, markPorts=not self.raw)
         self.printTextOutput(consoleOutput)
 
     @cmd2.with_category(CMD_CAT_NMAP)
@@ -334,6 +351,10 @@ class NmapTerminal(TerminalBase):
             self.only_up = True
         elif(option == constants.OPT_INCLUDE_HOSTNAME):
             self.include_hostname = True
+        elif(option == constants.OPT_TCPWRAPPED):
+            self.tcpwrapped = constants.TCPWRAPPED_SHOW
+        elif(option == constants.OPT_OPEN_FILTERED):
+            self.open_filtered = False
         else:
             return False
         return True
@@ -362,6 +383,8 @@ class NmapTerminal(TerminalBase):
         filters.hosts = self.getHostFilter()
         filters.onlyAlive = self.only_up
         filters.mustHavePorts = self.have_ports
+        filters.tcpwrapped = self.tcpwrapped
+        filters.includeOpenFiltered = self.open_filtered
         return filters
     
     def printRandomBanner(self):

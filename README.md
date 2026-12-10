@@ -139,6 +139,14 @@ Below are additional details regarding the flags available
 * **-c / --combine**
 	* Will combine all nmap XML files into one single nmap-parse compatible XML file
 	* When dealing with tens/hundreds of nmap files, consolidation into a single file significantly improves nmap-parse's performance
+* **--tcpwrapped [show|hide|only]**
+	* `tcpwrapped` means the TCP handshake completed but the service closed the connection without sending data. nmap counts these ports as open, but they are often a firewall, proxy or EDR product accepting every connection rather than a real service
+	* `show` (default): tcpwrapped ports are listed with a `(tw)` marker, and the summary counts hosts whose only open ports are tcpwrapped
+	* `hide`: tcpwrapped ports are treated as not open, so hosts with nothing else open drop out of host lists
+	* `only`: only tcpwrapped ports are shown, useful for finding hosts sitting behind something that accepts every port
+* **--open-filtered**
+	* Include `open|filtered` ports (nmap could not tell whether the port is open, which is common for UDP). They are listed with an `(of)` marker. If another scan shows the same port as open, it is treated as open
+	* Markers are omitted from raw output (`-R`) and from unique port lists, so those can still be pasted straight into `nmap -p`
 
 
 
@@ -208,7 +216,9 @@ This lists all available user configurable options:
 	| have_ports     | bool   | True    | When enabled, hosts with no open ports are excluded from output  [ True / False ] |
 	| include_ports  | bool   | True    | Toggles whether ports are included in 'list/services' output  [ True / False ]    |
 	| verbose        | bool   | False   | Shows verbose service information  [ True / False ]                               |
-	| raw            | bool   | False   | Shows raw output (no headings)  [ True / False ]                                  |
+	| raw            | bool   | False   | Shows raw output (no headings or port markers)  [ True / False ]                  |
+	| tcpwrapped     | string | show    | How tcpwrapped ports are treated: shown marked (tw), hidden, or only those shown  |
+	| open_filtered  | bool   | False   | When enabled, open|filtered ports (usually UDP) are included, marked (of)         |
   
 
 ### set [option] [value]
@@ -228,8 +238,8 @@ The unset command is used to unset an option.
 	np> unset host_filter 
 	Set [host_filter] ==> ''  
         
-### list
-This works in the same way as the "**-l / --iplist**" flag and prints all hosts that match the specified filters. When service_filter or port_filter is set (and coloured output is supported) the output will colour the affected ports green.
+### list (or ls)
+This works in the same way as the "**-l / --iplist**" flag and prints all hosts that match the specified filters. When service_filter or port_filter is set (and coloured output is supported) the output will colour the affected ports green, or yellow for tcpwrapped and open|filtered ports. tcpwrapped ports are marked `(tw)` and open|filtered ports `(of)` unless `raw` is set.
 
 ##### Usage:
 
@@ -238,6 +248,7 @@ This works in the same way as the "**-l / --iplist**" flag and prints all hosts 
 	Matched IP list
 	---------------
 	74.207.244.221	tcp:[22,80]  udp:[]  
+	10.0.0.20	tcp:[80(tw),443(tw)]  udp:[]  
 
 ### alive_hosts
 This works in the same way as the "**-a / --alive-hosts**" flag and prints all hosts with a status of 'up'.  

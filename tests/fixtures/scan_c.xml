@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap" args="nmap -sV -sU -sT -oX scan_c.xml 10.0.0.0/24" version="7.95">
+<host><status state="up" reason="syn-ack"/><address addr="10.0.0.20" addrtype="ipv4"/><hostnames/>
+<ports><port protocol="tcp" portid="25"><state state="closed" reason="reset"/><service name="smtp"/></port>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack"/><service name="tcpwrapped" method="probed" conf="8"/></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack"/><service name="tcpwrapped" method="probed" conf="8"/></port>
+</ports></host>
+<host><status state="up" reason="echo-reply"/><address addr="10.0.0.5" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="8080"><state state="open" reason="syn-ack"/><service name="http-proxy" product="Squid http proxy" version="6.10"/></port>
+<port protocol="udp" portid="161"><state state="open" reason="udp-response"/><service name="snmp" product="net-snmp"/></port>
+</ports></host>
+<host><status state="up" reason="echo-reply"/><address addr="10.0.0.10" addrtype="ipv4"/>
+<ports><port protocol="tcp" portid="22"><state state="open" reason="syn-ack"/><service name="ssh" product="OpenSSH" version="9.6p1" extrainfo="Ubuntu Linux; protocol 2.0"/></port>
+</ports></host>
+</nmaprun>

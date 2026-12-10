@@ -26,7 +26,6 @@ class NmapOutput():
         self.FilesFailedToImport = []
         self.FilesImported = []
         self.Hosts = {}
-        self.Services = []
         # Import xml files
         self.parseNmapXmlFiles(xmlFiles)
 
@@ -96,48 +95,18 @@ class NmapOutput():
                 if(xStatus is not None and xStatus.get('state') == 'up'):
                     curHost.alive = True
 
-                # Parse ports
+                # Parse ports (open and open|filtered; the latter are hidden unless requested)
                 for xPort in xHost.findall('.//port'):
-                    # Only parse open ports
-                    if xPort.find('.//state').get('state') == 'open':
-                        curPortId = int(xPort.get('portid'))
-                        curProtocol = xPort.get('protocol')
-                        curService = ''
-                        if(None is not xPort.find('.//service')):
-                            curService = xPort.find('.//service').get('name')
-                        # Store port details
-                        curHost.addPort(curProtocol, curPortId, curService)
-                        # Store service details in global variable
-                        self.addService(curService, ip, curPortId)
-
-    # Ger or create new service with host/ip/port details
-    def addService(self, svcName, ip, port):
-        curService = self.getService(svcName)
-        curServiceHost = self.getServiceHost(curService, ip)
-        if port not in curServiceHost.ports:
-            curServiceHost.ports.append(port)
-        if port not in curService.ports:
-            curService.ports.append(port)
-
-    # Get service host or create if necessary
-    def getServiceHost(self, service, ip):
-        for host in service.hosts:
-            if host.ip == ip:
-                return host
-
-        newServiceHost = NmapHost(ip)
-        service.hosts.append(newServiceHost)
-        return newServiceHost
-
-    # Get service or create if necessary
-    def getService(self, svcName):
-        for service in self.Services:
-            if service.name == svcName:
-                return service
-
-        newService = NmapService(svcName)
-        self.Services.append(newService)
-        return newService
+                    xState = xPort.find('.//state')
+                    state = xState.get('state') if xState is not None else None
+                    if state not in constants.PORT_STATES:
+                        continue
+                    xService = xPort.find('.//service')
+                    if xService is None:
+                        xService = ET.Element('service')
+                    curHost.addPort(xPort.get('protocol'), int(xPort.get('portid')), xService.get('name', ''),
+                                    state=state, product=xService.get('product', ''), version=xService.get('version', ''),
+                                    extraInfo=xService.get('extrainfo', ''))
 
     def findHost(self, address):
         '''Returns the host with the given IP address (primary or secondary), or None'''
@@ -170,6 +139,9 @@ class NmapOutput():
             if ((not host.alive) and filters.onlyAlive) or not filters.checkHost(host.getAddresses()):
                 continue
 
+            # Remove ports hidden by the open|filtered and tcpwrapped options
+            host.ports = [port for port in host.ports if filters.isPortVisible(port)]
+
             if filters.mustHavePorts and len(host.ports) == 0:
                 continue
 
@@ -194,18 +166,22 @@ class NmapOutput():
         return [host.ip for host in self.getHosts(filters) if host.alive]
 
     def getServices(self, filters=None):
-        if filters is None:
-            filters = NmapFilters()
-        matchedServices = []
-        for service in self.Services:
-            # Check if service matches filter
-            if not (
-                (filters.serviceFilterSet() and (filters.services == [] or service.name not in filters.services)) or
-                (filters.portFilterSet() and (filters.ports == [] or not [port for port in service.ports if port in filters.ports])) or
-                (filters.hostFilterSet() and not [host for host in service.hosts if filters.checkHost(self.Hosts[host.ip].getAddresses())])
-            ):
-                matchedServices.append(service)
-        return matchedServices
+        '''Returns services (sorted by name) found on the ports matching filters'''
+        services = {}
+        for host in self.getHosts(filters):
+            for port in host.ports:
+                if not port.matched:
+                    continue
+                service = services.setdefault(port.service, NmapService(port.service))
+                if port.portId not in service.ports:
+                    service.ports.append(port.portId)
+                serviceHost = next((h for h in service.hosts if h.ip == host.ip), None)
+                if serviceHost is None:
+                    serviceHost = NmapHost(host.ip)
+                    service.hosts.append(serviceHost)
+                if port.portId not in serviceHost.ports:
+                    serviceHost.ports.append(port.portId)
+        return [services[name] for name in sorted(services)]
 
     def generateNmapParseXml(self, filename):
         # create the file structure
@@ -235,9 +211,12 @@ class NmapOutput():
                 xPort.set("portid", str(port.portId))
                 xPort.set("protocol", port.protocol)
                 xState = ET.SubElement(xPort, "state")
-                xState.set("state", "open")
+                xState.set("state", port.state)
                 xService = ET.SubElement(xPort, "service")
                 xService.set("name", port.service)
+                for attr, value in [("product", port.product), ("version", port.version), ("extrainfo", port.extraInfo)]:
+                    if value:
+                        xService.set(attr, value)
 
         # create a new XML file with the results
         try:
@@ -295,7 +274,6 @@ class NmapHost():
         self.hostname = ''
         self.alive = False
         self.ports = []
-        self.services = []
         self.matched = True # Used for filtering
         self.filesWithHost = [] # List of nmap files host was found in
 
@@ -309,20 +287,21 @@ class NmapHost():
             state = "down"
         return state
 
-    def addPort(self, protocol, portId, service):
-        self.addService(service)
+    def addPort(self, protocol, portId, service, state=constants.PORT_STATE_OPEN, product='', version='', extraInfo=''):
         for port in self.ports:
             if port.portId == portId and port.protocol == protocol:
-                # Port already exists, check if service is blank and add if possible
-                if(len(port.service.strip()) == 0):
+                # Port seen in another file: a confirmed open state wins over open|filtered
+                if state == constants.PORT_STATE_OPEN:
+                    port.state = state
+                # Prefer a real service name over a blank or tcpwrapped one
+                if service and (not port.service.strip() or port.service == constants.SERVICE_TCPWRAPPED):
                     port.service = service
+                    port.product, port.version, port.extraInfo = product, version, extraInfo
+                elif service == port.service and not (port.product or port.version):
+                    port.product, port.version, port.extraInfo = product, version, extraInfo
                 return
         # Add port if function hasn't already exited
-        self.ports.append(NmapPort(protocol, portId, service))
-
-    def addService(self, service):
-        if service not in self.services:
-            self.services.append(service)
+        self.ports.append(NmapPort(protocol, portId, service, state, product, version, extraInfo))
 
     def getUniquePortIds(self,protocol='',port_filter=[], service_filter=[]):
         allPortIds = []
@@ -343,11 +322,28 @@ class NmapHost():
         return self.hostname
 
 class NmapPort():
-    def __init__(self, protocol, port, service):
+    def __init__(self, protocol, port, service, state=constants.PORT_STATE_OPEN, product='', version='', extraInfo=''):
         self.protocol = protocol
         self.portId = port
         self.service = service
+        self.state = state # 'open' or 'open|filtered'
+        self.product = product
+        self.version = version
+        self.extraInfo = extraInfo
         self.matched = True # Used for filtering
+
+    def isTcpwrapped(self):
+        return self.service == constants.SERVICE_TCPWRAPPED
+
+    def isOpenFiltered(self):
+        return self.state == constants.PORT_STATE_OPEN_FILTERED
+
+    def getVersionString(self):
+        '''Returns product, version and extra info as a single string, e.g. "nginx 1.24 (Ubuntu)"'''
+        text = ' '.join(part for part in [self.product, self.version] if part)
+        if self.extraInfo:
+            text = (text + ' (%s)' % self.extraInfo).strip()
+        return text
 
 class NmapFilters():
     def __init__(self, defaultBool=True):
@@ -356,6 +352,18 @@ class NmapFilters():
         self.services = []
         self.mustHavePorts = defaultBool
         self.onlyAlive = defaultBool
+        self.tcpwrapped = constants.TCPWRAPPED_SHOW # show / hide / only
+        self.includeOpenFiltered = False
+
+    def isPortVisible(self, port):
+        '''Returns False if the port is hidden by the open|filtered or tcpwrapped options'''
+        if port.isOpenFiltered() and not self.includeOpenFiltered:
+            return False
+        if self.tcpwrapped == constants.TCPWRAPPED_HIDE and port.isTcpwrapped():
+            return False
+        if self.tcpwrapped == constants.TCPWRAPPED_ONLY and not port.isTcpwrapped():
+            return False
+        return True
 
     def areFiltersSet(self):
         return self.hostFilterSet() or self.portFilterSet() or self.serviceFilterSet() or self.onlyAlive or self.mustHavePorts
