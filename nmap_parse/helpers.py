@@ -1,12 +1,17 @@
-import os, re, sys, ipaddress, time, subprocess
+import os
+import re
+import sys
+import ipaddress
+import time
+import subprocess
 
 import colorama
 import tabulate
 
-from modules import constants
-from modules import settings
-from modules import common
-from modules import nmap
+from nmap_parse import constants
+from nmap_parse import settings
+from nmap_parse import common
+from nmap_parse import nmap
 
 def supportsColour():
     """
@@ -60,7 +65,7 @@ def printUniquePorts(hosts, option=constants.PORT_OPT_DEFAULT, filters=None):
     textOutput.printToConsole()
 
 def getUniquePortsOutput(hosts, option=constants.PORT_OPT_DEFAULT, filters=None):
-    if filters == None:
+    if filters is None:
         filters = nmap.NmapFilters()
     tcpPorts = set()
     udpPorts = set()
@@ -113,7 +118,7 @@ def printNmapFilters(filters):
 
 def getHostListOutput(nmapOutput, includePorts = True, filters = None, includeHostname = False, isTable = False):
     '''Returns string representations of filtered hosts output'''
-    if filters == None:
+    if filters is None:
         filters = nmap.NmapFilters()
 
     output = common.TextOutput()
@@ -215,7 +220,7 @@ def printServiceList(nmapOutput, filters=None, verbose=False):
 
 # Execute commands
 def executeCommands(cmd, nmapOutput, filters=None):
-    if(filters == None):
+    if(filters is None):
         filters = nmap.NmapFilters()
     header('Running Commands')
     for host in nmapOutput.getHosts(filters):
@@ -270,14 +275,13 @@ def stringToHostFilter(filterString):
         curFilters = []
         # Check is specified filter is a file and attempt to load each line if it is
         if(os.path.isfile(curHostFilter)):
+            isFilename = True
             try:
-                isFilename = True
-                fhFile = open(curHostFilter, 'r')
-                for line in fhFile:
-                    if(len(line.strip()) > 0):
-                        curFilters.append(line.strip())
-                fhFile.close()
-            except:
+                with open(curHostFilter, 'r') as fhFile:
+                    for line in fhFile:
+                        if(len(line.strip()) > 0):
+                            curFilters.append(line.strip())
+            except (OSError, UnicodeDecodeError):
                 eprint("Failed to load contents of: " + curHostFilter)
         else:
             curFilters.append(curHostFilter)

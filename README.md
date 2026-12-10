@@ -1,5 +1,5 @@
 # nmap-parse
-nmap-parse is  a python3 command line nmap XML parser. The default use of the tool accepts a list of nmap XML files and/or directories (containing nmap XML files). The '-r' flag can be used to recurse all sub-directories in search of additional nmap files.
+nmap-parse is a Python 3 command line nmap XML parser. The default use of the tool accepts a list of nmap XML files and/or directories (containing nmap XML files). The '-r' flag can be used to recurse all sub-directories in search of additional nmap files.
 
 ## Main Features
 * Ability to handle hundreds of nmap files simultaneously
@@ -9,18 +9,26 @@ nmap-parse is  a python3 command line nmap XML parser. The default use of the to
 * Show unique ports for specified filter
 * View single host details
 
-## Prerequisites
-All prerequisites can be installed by running the following command:
+## Installation
+Requires Python 3.10+. The recommended way to install is with [pipx](https://pipx.pypa.io) or [uv](https://docs.astral.sh/uv/), which puts the `nmap-parse` command on your path in its own isolated environment:
 
-    pip3 install -r requirements.txt
+    pipx install git+https://github.com/jonny1102/nmap-parse.git
+    # or
+    uv tool install git+https://github.com/jonny1102/nmap-parse.git
 
-This script requires Python 3.9+ and the following modules:
-* cmd2, tabulate, colorama
-  
+To run from a clone instead:
+
+    git clone https://github.com/jonny1102/nmap-parse.git
+    cd nmap-parse
+    pip install .            # installs the nmap-parse command
+    # or, without installing:
+    pip install cmd2 tabulate colorama
+    ./nmap-parse.py --help
+
 ## Quick Start
 Launch interactive mode against a directory of nmap files:
 
-`./nmap-parse.py -i /tmp/nmap-files-directory/`
+`nmap-parse -i /tmp/nmap-files-directory/`
 
 Use the `help` command or the Wiki to see what commands are available
 
@@ -28,30 +36,39 @@ Use the `help` command or the Wiki to see what commands are available
 Help output for nmap-parse:
 
 	> nmap-parse --help
-	Usage: nmap-parse.py [options] [list of nmap xml files or directories containing xml files]
-
-	Options:
-	-h, --help            show this help message and exit
-	-p PORTS, --port=PORTS
-			    Optional port filter argument e.g. 80 or 80,443
-	--service=SVCFILTER   Optional service filter argument e.g. http or ntp,http
-	-e CMD, --exec=CMD    Script or tool to run on each IP remaining after port
-			    filter is applied. IP will be appended to end of
-			    script command line
-	-l, --iplist          Print plain list of matching IPs
-	-a, --alive-hosts     Print plain list of all alive IPs
-	-s, --service-list     Also print list of unique services with names
-	-S, --host-summary    Show summary of scanned/alive hosts
-	-v, --verbose         Verbose service list
-	-u, --unique-ports     Print list of unique open ports
-	-R, --raw             Only print raw output (no headers)
-	-r, --recurse         Recurse subdirectories if directory provided for nmap
-			    files
-	-i, --interactive     Enter interactive shell
-	-c COMBINE, --combine=COMBINE
-			    Combine all input files into single nmap-parse
-			    compatible xml file
-	-V, --version         Print version info
+	usage: nmap-parse [-h] [-p PORTS] [--service SVCFILTER] [-e CMD] [-l] [-a]
+	                  [-s] [-S] [-v] [-u] [-R] [-r] [-i] [-c FILENAME]
+	                  [--imported-files] [-V]
+	                  [FILE_OR_DIR ...]
+	
+	Parse, filter and summarise one or more nmap XML files
+	
+	positional arguments:
+	  FILE_OR_DIR           nmap XML files or directories containing XML files
+	
+	options:
+	  -h, --help            show this help message and exit
+	  -p PORTS, --port PORTS
+	                        Optional port filter argument e.g. 80 or 80,443
+	  --service SVCFILTER   Optional service filter argument e.g. http or ntp,http
+	  -e CMD, --exec CMD    Script or tool to run on each IP remaining after port
+	                        filter is applied. IP will be appended to end of
+	                        script command line
+	  -l, --iplist          Print plain list of matching IPs
+	  -a, --alive-hosts     Print plain list of all alive IPs
+	  -s, --service-list    Also print list of unique services with names
+	  -S, --host-summary    Show summary of scanned/alive hosts (default)
+	  -v, --verbose         Verbose service list
+	  -u, --unique-ports    Print list of unique open ports
+	  -R, --raw             Only print raw output (no headers)
+	  -r, --recurse         Recurse subdirectories if directory provided for nmap
+	                        files
+	  -i, --interactive     Enter interactive shell
+	  -c FILENAME, --combine FILENAME
+	                        Combine all input files into single nmap-parse
+	                        compatible xml file
+	  --imported-files      List successfully imported files
+	  -V, --version         Print version info
 
 
 
@@ -99,13 +116,13 @@ Below are additional details regarding the flags available
 * **-l (list ips)**
 	* Lists all IP addresses and ports if the host matches the specified port and/or service filter
 * **-p / --ports [comma seperated ports]**
-	*  Filters output for **-l and -e** to only include hosts which have one or more specified ports open
-* **--service [comma seperated services**
-	*  Filters output for **-l and -e** to only include hosts which have one or more specified services open (e.g. http/telnet/ftp)
+	*  Filters output for **-l, -a, -u, -s and -e** to only include hosts which have one or more specified ports open
+* **--service [comma seperated services]**
+	*  Filters output for **-l, -a, -u, -s and -e** to only include hosts which have one or more specified services open (e.g. http/telnet/ftp)
 * **-e / --exec**
 	* Executes the specified command against each IP that matches filter in the format *'[exec_command] [ip_address]'*
 * **-a / --alive-hosts**
-	* Prints all IP addresses with a status of 'up' within the nmap XML files
+	* Prints all IP addresses with a status of 'up' and at least one open port (a host counts as up if it was up in any of the loaded files)
 * **-s / --service-list**
 	* Prints list of all unique services identified as well as all ports the service was found on
 	* Includes host information when used in conjuction with verbose flag '-v'
@@ -315,3 +332,17 @@ Disable headings from console (this is the same output as the above command)
 	np> list
 	74.207.244.221
 
+## Development
+Run the tests and linter from a clone:
+
+    pip install -e . pytest ruff
+    pytest
+    ruff check .
+
+CI runs the tests on Linux and Windows for every supported Python version, and against the oldest supported dependency versions.
+
+### Releasing
+1. Update `__version__` in `nmap_parse/__init__.py` and merge to `master`
+2. Tag and push: `git tag v0.3.0 && git push origin v0.3.0`
+
+The release workflow checks that the tag matches the version, builds the package, publishes it to PyPI and creates a GitHub release.

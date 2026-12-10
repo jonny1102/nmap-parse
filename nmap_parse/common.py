@@ -1,9 +1,7 @@
 from colorama import Fore, Style
 
-from modules import constants
-from modules import settings
-from modules import helpers
-from modules import nmap
+from nmap_parse import constants
+from nmap_parse import settings
 
 class TextOutput():
     def __init__(self):
