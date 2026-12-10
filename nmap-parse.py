@@ -22,7 +22,7 @@ RELEASE_DATE = "2022-09-26"
 def main():
     parser = OptionParser(usage="%prog [options] [list of nmap xml files or directories containing xml files]")
     parser.add_option("-p", "--port", dest="ports", help="Optional port filter argument e.g. 80 or 80,443", metavar="PORTS")
-    parser.add_option("--service", dest="svcFilter", help="Optional service filter argument e.g. http or ntp,http (only used in conjunction with -s)")
+    parser.add_option("--service", dest="svcFilter", help="Optional service filter argument e.g. http or ntp,http")
     parser.add_option("-e","--exec", dest="cmd", help="Script or tool to run on each IP remaining after port filter is applied. IP will be appended to end of script command line", metavar="CMD")
     parser.add_option("-l","--iplist", dest="ipList", action="store_true", help="Print plain list of matching IPs")
     parser.add_option("-a","--alive-hosts", dest="aliveHosts", action="store_true", help="Print plain list of all alive IPs")
@@ -104,7 +104,7 @@ def main():
             helpers.printUniquePorts(nmapOutput.getHostDictionary(filters=filters), filters=filters)
             
         if options.aliveHosts:
-            helpers.printAliveIps(nmapOutput)
+            helpers.printAliveIps(nmapOutput, filters=filters)
 
         if options.servicelist or options.verbose:
             helpers.printServiceList(nmapOutput, filters=filters, verbose=options.verbose)

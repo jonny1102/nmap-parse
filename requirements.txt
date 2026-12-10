@@ -1,5 +1,3 @@
-bs4
 colorama
 tabulate
-cmd2
-IPy
+cmd2>=2.4,<5

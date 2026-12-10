@@ -1,27 +1,28 @@
-import os, re, sys, ipaddress, time
-from subprocess import Popen,PIPE
+import os, re, sys, ipaddress, time, subprocess
 
+import colorama
 import tabulate
-from IPy import IP
 
 from modules import constants
 from modules import settings
 from modules import common
 from modules import nmap
 
-# Source: https://github.com/django/django/blob/master/django/core/management/color.py
 def supportsColour():
     """
     Return True if the running system's terminal supports color,
-    and False otherwise.
+    and False otherwise. Honours the NO_COLOR convention (https://no-color.org).
     """
-    plat = sys.platform
-    supported_platform = plat != 'Pocket PC' and (plat != 'win32' or 'ANSICON' in os.environ)
+    if os.environ.get('NO_COLOR'):
+        return False
+    # isatty is not always implemented
+    if not (hasattr(sys.stdout, 'isatty') and sys.stdout.isatty()):
+        return False
+    if sys.platform == 'win32':
+        # Enables ANSI escape processing on Windows 10+ consoles (no-op elsewhere)
+        colorama.just_fix_windows_console()
+    return True
 
-    # isatty is not always implemented, #6223.
-    is_a_tty = hasattr(sys.stdout, 'isatty') and sys.stdout.isatty()
-    return supported_platform and is_a_tty
-    
 
 # Colour output green (successprint)
 def sprint(*args, **kwargs):
@@ -34,15 +35,10 @@ def eprint(*args, **kwargs):
 # Print text with specified colour code
 def colouredPrint(colour, args, kwargs):
     if(not settings.colourSupported):
-        print(args, kwargs)
+        print(*args, file=sys.stderr, **kwargs)
         return
 
-    colouredArgs = []
-    for arg in args:
-        if arg == None or not isinstance(arg, str):
-            colouredArgs.append('')
-            continue
-        colouredArgs.append(colour + arg + "\033[1;m")
+    colouredArgs = [colour + str(arg) + "\033[1;m" for arg in args]
     print(*colouredArgs, file=sys.stderr, **kwargs)
 
 # Print only if raw option hasnt been set
@@ -174,9 +170,11 @@ def printHosts(nmapOutput, includePorts = True, filters=None):
 
 # Order array of IPs
 def sortIpList(ip_list):
-    ipl = [(IP(ip).int(), ip) for ip in ip_list]
-    ipl.sort()
-    return [ip[1] for ip in ipl]
+    '''Sorts IPs numerically, IPv4 addresses before IPv6'''
+    def sortKey(ip):
+        addr = ipaddress.ip_address(ip)
+        return (addr.version, int(addr))
+    return sorted(ip_list, key=sortKey)
 
 def printImportSummary(nmapOutput, detailed=True):
     if(detailed):
@@ -226,23 +224,28 @@ def executeCommands(cmd, nmapOutput, filters=None):
 
 # Execute Single Command
 def executeCommand(cmd, ip):
+    # IPs come from (potentially untrusted) XML, so re-validate before passing to the shell
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
+        eprint("Refusing to run command for invalid IP address: %r" % ip)
+        return
     curCommand = cmd + " " + ip
     hprint("Running command: '%s'" % curCommand)
-    process = Popen(curCommand, shell=True, stdout=PIPE)
-    output = process.stdout.read()
+    process = subprocess.run(curCommand, shell=True, stdout=subprocess.PIPE, text=True, errors='replace')
+    output = process.stdout
     hprint("Finished running command: %s" % curCommand)
     header("OUTPUT for '%s':" % curCommand)
-    if output == '':
+    if output.strip() == '':
         print('<none>')
     else:
-        print(output)
+        print(output.rstrip())
     print('')
 
-def printAliveIps(nmapOutput):
+def printAliveIps(nmapOutput, filters=None):
     header('Alive IP list')
     # Get all hosts that are up and matched filters
-    tmpParsedHosts = nmapOutput.getAliveHosts()
-    for ip in sortIpList(tmpParsedHosts):
+    for ip in nmapOutput.getAliveHosts(filters):
         print("%s" % (ip))
 
 def getFilesInDir(directory, filter='', recurse=False):
@@ -317,7 +320,11 @@ def getHostDetails(host):
     # Get overview
     output.addHumn(getHeader("Overview"))
     output.addMain("IP: %s" % host.ip)
-    if(host.ip != host.hostname):
+    if(host.ipv6):
+        output.addMain("IPv6: %s" % host.ipv6)
+    if(host.mac):
+        output.addMain("MAC: %s" % host.mac)
+    if(host.hostname and host.ip != host.hostname):
         output.addMain("Hostname: %s" % host.hostname)
     output.addMain("State: %s" % host.getState())
     openTcp = len(host.getUniquePortIds(constants.PORT_OPT_TCP))

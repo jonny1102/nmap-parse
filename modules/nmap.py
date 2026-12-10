@@ -1,10 +1,22 @@
 import os, sys, copy, ipaddress
 
 import xml.etree.ElementTree as ET
-from bs4 import BeautifulSoup
 
 from modules import constants
 from modules import helpers
+
+def getValidAddress(xHost, addrType):
+    '''Returns the normalised address of the given type for a host element, or None if missing/invalid'''
+    xAddress = xHost.find("address[@addrtype='%s']" % addrType)
+    if xAddress is None:
+        return None
+    try:
+        return str(ipaddress.ip_address(xAddress.get('addr', '')))
+    except ValueError:
+        return None
+
+def getAddressType(ip):
+    return 'ipv6' if ipaddress.ip_address(ip).version == 6 else 'ipv4'
 
 class NmapOutput():
     def __init__(self, xmlFiles):
@@ -41,31 +53,31 @@ class NmapOutput():
                 helpers.hprint(sStatus)
 
             # Try to parse xml and record any failures
-            nmap_xml = ""
             try:
                 nmap_xml = ET.parse(nmapXmlFilename)
-            except:
+            except (ET.ParseError, OSError):
                 self.FilesFailedToImport.append(nmapXmlFilename)
                 continue
             # Record that file successfully loaded
             self.FilesImported.append(nmapXmlFilename)
             # Find all hosts within xml file
             for xHost in nmap_xml.findall('.//host'):
-                # Get IP address
-                ipv4Element = xHost.find("address[@addrtype='ipv4']")
-                ipv6Element = xHost.find("address[@addrtype='ipv6']")
-                ip = None
-                if(ipv4Element is not None):
-                    ip = ipv4Element.get('addr')
-                if(ipv6Element is not None):
-                    ip = ipv6Element.get('addr')
-                if(ip is None):                
-                    print("Host found without IPv4 or IPv6 address in " + nmapXmlFilename + ", skipping host", file=sys.stderr)
+                # Get IP addresses (IPv4 preferred as the host key, IPv6 kept as secondary)
+                ipv4 = getValidAddress(xHost, 'ipv4')
+                ipv6 = getValidAddress(xHost, 'ipv6')
+                ip = ipv4 if ipv4 is not None else ipv6
+                if(ip is None):
+                    print("Host found without a valid IPv4 or IPv6 address in " + nmapXmlFilename + ", skipping host", file=sys.stderr)
                     continue
                 # Add host to dictionary
                 if ip not in self.Hosts:
                     self.Hosts[ip] = NmapHost(ip)
                 curHost = self.Hosts[ip]
+                if(ipv4 is not None and ipv6 is not None):
+                    curHost.ipv6 = ipv6
+                macElement = xHost.find("address[@addrtype='mac']")
+                if(macElement is not None and macElement.get('addr')):
+                    curHost.mac = macElement.get('addr')
                 # Record what files host was found in
                 if(nmapXmlFilename not in curHost.filesWithHost):
                     curHost.filesWithHost.append(nmapXmlFilename)
@@ -77,8 +89,10 @@ class NmapOutput():
                 except:
                     curHost.hostname = ip
 
-                # Store host up status
-                curHost.alive = (xHost.find("status").get('state') == 'up')
+                # Store host up status (a host is up if it was up in any file)
+                xStatus = xHost.find("status")
+                if(xStatus is not None and xStatus.get('state') == 'up'):
+                    curHost.alive = True
 
                 # Parse ports
                 for xPort in xHost.findall('.//port'):
@@ -123,6 +137,19 @@ class NmapOutput():
         self.Services.append(newService)
         return newService
 
+    def findHost(self, address):
+        '''Returns the host with the given IP address (primary or secondary), or None'''
+        try:
+            address = str(ipaddress.ip_address(address.strip()))
+        except ValueError:
+            return None
+        if address in self.Hosts:
+            return self.Hosts[address]
+        for host in self.Hosts.values():
+            if host.ipv6 == address:
+                return host
+        return None
+
     def getHostDictionary(self, filters=None):
         hostDict = {}
         for host in self.getHosts(filters):
@@ -138,34 +165,27 @@ class NmapOutput():
         hostIps = helpers.sortIpList(self.Hosts)
         for ip in hostIps:
             host = copy.deepcopy(self.Hosts[ip])
-            if ((not host.alive) and filters.onlyAlive) or not filters.checkHost(ip):
+            if ((not host.alive) and filters.onlyAlive) or not filters.checkHost(host.getAddresses()):
                 continue
-
-            matched = True
-            # Check ports (if at least one filter is set)
-            for protocol in constants.PROTOCOLS:
-                for port in [port for port in host.ports if port.protocol == protocol]:
-                    port.matched = True
-                    if (
-                        (filters.portFilterSet() and (filters.ports == [] or port.portId not in filters.ports)) or
-                        (filters.serviceFilterSet() and (filters.services == [] or port.service not in filters.services))
-                    ):
-                        port.matched = False
-
-                    if port.matched:
-                        matched = True
 
             if filters.mustHavePorts and len(host.ports) == 0:
-                matched = False
-
-            # Dont check alive status as filter check has already failed
-            if(matched == False and (filters.portFilterSet() or filters.serviceFilterSet() or filters.mustHavePorts)):
                 continue
 
-            if matched or (not filters.onlyAlive):
-                matchedHosts.append(host)
-            else:
-                pass
+            # Mark each port as matched/unmatched against the port and service filters
+            anyPortMatched = False
+            for port in host.ports:
+                port.matched = not (
+                    (filters.portFilterSet() and port.portId not in filters.ports) or
+                    (filters.serviceFilterSet() and port.service not in filters.services)
+                )
+                if port.matched:
+                    anyPortMatched = True
+
+            # If a port or service filter is set, the host needs at least one matching port
+            if (filters.portFilterSet() or filters.serviceFilterSet()) and not anyPortMatched:
+                continue
+
+            matchedHosts.append(host)
         return matchedHosts
 
     def getAliveHosts(self, filters=None):
@@ -180,7 +200,7 @@ class NmapOutput():
             if not (
                 (filters.serviceFilterSet() and (filters.services == [] or service.name not in filters.services)) or
                 (filters.portFilterSet() and (filters.ports == [] or not [port for port in service.ports if port in filters.ports])) or
-                (filters.hostFilterSet() and (filters.hosts == [] or not [host for host in service.hosts if host in filters.hosts]))
+                (filters.hostFilterSet() and not [host for host in service.hosts if filters.checkHost(self.Hosts[host.ip].getAddresses())])
             ):
                 matchedServices.append(service)
         return matchedServices
@@ -195,13 +215,15 @@ class NmapOutput():
             # Create status element
             xStatus = ET.SubElement(xHost, "status")
             xStatus.set("state", "up" if curHost.alive else "down")
-            # Create address element
-            xAddress = ET.SubElement(xHost, "address")
-            xAddress.set("addr", curHost.ip)
-            xAddress.set("addrtype", "ipv4")
+            # Create address elements
+            for addr, addrType in [(curHost.ip, getAddressType(curHost.ip)), (curHost.ipv6, 'ipv6'), (curHost.mac, 'mac')]:
+                if addr:
+                    xAddress = ET.SubElement(xHost, "address")
+                    xAddress.set("addr", addr)
+                    xAddress.set("addrtype", addrType)
             # Create hostname element
             xHostnames = ET.SubElement(xHost, "hostnames")
-            if(curHost.hostname != ip):
+            if(curHost.hostname and curHost.hostname != ip):
                 xHostname = ET.SubElement(xHostnames, "hostname")
                 xHostname.set("name", curHost.hostname)
             # Create ports element
@@ -217,15 +239,9 @@ class NmapOutput():
 
         # create a new XML file with the results
         try:
-            # Convert XML to string
-            xmlData = ET.tostring(xNmapParse)
-            # Format with indets
-            bs = BeautifulSoup(xmlData, 'lxml-xml')
-            xmlData = bs.prettify()
-            # Write to file
-            fhXml = open(filename, "w")
-            fhXml.write(str(xmlData))
-            fhXml.close()
+            xTree = ET.ElementTree(xNmapParse)
+            ET.indent(xTree)
+            xTree.write(filename, encoding="utf-8", xml_declaration=True)
             helpers.sprint("Combined file saved to: " + filename)
         except Exception as ex:
             helpers.eprint("Failed to combine files")
@@ -272,12 +288,18 @@ class NmapService():
 class NmapHost():
     def __init__(self, ip):
         self.ip = ip
+        self.ipv6 = None # Secondary IPv6 address, only set when the host is keyed by its IPv4 address
+        self.mac = None
         self.hostname = ''
         self.alive = False
         self.ports = []
         self.services = []
         self.matched = True # Used for filtering
         self.filesWithHost = [] # List of nmap files host was found in
+
+    def getAddresses(self):
+        '''Returns all IP addresses for this host'''
+        return [self.ip] + ([self.ipv6] if self.ipv6 else [])
 
     def getState(self):
         state = "up"
@@ -345,22 +367,24 @@ class NmapFilters():
     def serviceFilterSet(self):
         return len(self.services) > 0
 
-    def checkHost(self, ip):
+    def checkHost(self, addresses):
+        '''Returns True if any of the given addresses (a single IP string or list of IPs) matches the host filter'''
         # Always return true if no filter is set
         if not self.hostFilterSet():
             return True
 
-        # Check if host matches any ips first
-        matched = ip in [filter.filter for filter in self.hosts if filter.isIp]
+        if isinstance(addresses, str):
+            addresses = [addresses]
 
-        # If no match found, check if host matches any network range
-        if not matched:
-            for filter in [filter for filter in self.hosts if filter.isNetwork]:
-                if ipaddress.ip_address(ip) in ipaddress.ip_network(filter.filter):
-                    matched = True
-                    break
-
-        return matched
+        for ip in addresses:
+            ipAddr = ipaddress.ip_address(ip)
+            for filter in self.hosts:
+                if filter.isIp:
+                    if ipAddr == ipaddress.ip_address(filter.filter):
+                        return True
+                elif ipAddr in ipaddress.ip_network(filter.filter, strict=False):
+                    return True
+        return False
 
 class NmapHostFilter():
     def __init__(self, filter, isIp):

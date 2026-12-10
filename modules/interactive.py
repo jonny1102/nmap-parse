@@ -179,10 +179,10 @@ class NmapTerminal(TerminalBase):
         '''Print details for specified host
         Useage: "host [ip address]'''
         ip = args.ip.strip()
-        if(ip not in self.nmapOutput.Hosts):
+        curHost = self.nmapOutput.findHost(ip)
+        if(curHost is None):
             self.perror("Host not found: " + ip)
             return
-        curHost = self.nmapOutput.Hosts[ip]
         self.printTextOutput(helpers.getHostDetails(curHost))
 
     @cmd2.with_category(CMD_CAT_NMAP)
