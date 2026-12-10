@@ -17,10 +17,26 @@ from nmap_parse import helpers
 from nmap_parse import nmap
 
 
+def configureOutputEncoding():
+    '''Avoid UnicodeEncodeError when output goes to a legacy code page (e.g. redirected output on Windows).
+    Redirected/piped output is written as UTF-8; anything a console can't display is replaced rather than crashing.'''
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, 'encoding', None) or '').lower().replace('-', '')
+        if encoding == 'utf8' or not hasattr(stream, 'reconfigure'):
+            continue
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors='replace')
+            else:
+                stream.reconfigure(encoding='utf-8', errors='replace')
+        except (ValueError, OSError):
+            pass
+
+
 def buildParser():
     parser = ArgumentParser(prog="nmap-parse", description="Parse, filter and summarise one or more nmap XML files")
     parser.add_argument("files", nargs="*", metavar="FILE_OR_DIR", help="nmap XML files or directories containing XML files")
-    parser.add_argument("-p", "--port", dest="ports", help="Optional port filter argument e.g. 80 or 80,443", metavar="PORTS")
+    parser.add_argument("-p", "--port", dest="ports", help="Optional port filter argument e.g. 80 or 80,443 or 1-1024,8080", metavar="PORTS")
     parser.add_argument("--service", dest="svcFilter", help="Optional service filter argument e.g. http or ntp,http")
     parser.add_argument("--tcpwrapped", choices=constants.TCPWRAPPED_OPTIONS, default=constants.TCPWRAPPED_SHOW,
                         help="How to treat tcpwrapped ports: show them marked (tw) (default), hide them, or only show them")
@@ -43,6 +59,7 @@ def buildParser():
 
 
 def main(argv=None):
+    configureOutputEncoding()
     parser = buildParser()
     options = parser.parse_args(argv)
 
@@ -68,10 +85,10 @@ def main(argv=None):
         # Check if only specific ports should be parsed
         if options.ports:
             try:
-                filters.ports = [int(port) for port in options.ports.split(',') if port.strip()]
-            except ValueError:
-                parser.error("invalid port filter: %s" % options.ports)
-            helpers.hprint('Set port filter to %s' % filters.ports)
+                filters.ports = helpers.parsePortFilter(options.ports)
+            except ValueError as ex:
+                parser.error(str(ex))
+            helpers.hprint('Set port filter to %s' % helpers.formatPortList(filters.ports))
 
         # Check if only specific services should be parsed
         if options.svcFilter:

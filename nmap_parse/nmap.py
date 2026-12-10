@@ -1,6 +1,5 @@
 import os
 import sys
-import copy
 import ipaddress
 
 import xml.etree.ElementTree as ET
@@ -8,13 +7,12 @@ import xml.etree.ElementTree as ET
 from nmap_parse import constants
 from nmap_parse import helpers
 
-def getValidAddress(xHost, addrType):
-    '''Returns the normalised address of the given type for a host element, or None if missing/invalid'''
-    xAddress = xHost.find("address[@addrtype='%s']" % addrType)
-    if xAddress is None:
+def validateAddress(addr):
+    '''Returns the normalised IP address, or None if missing/invalid'''
+    if not addr:
         return None
     try:
-        return str(ipaddress.ip_address(xAddress.get('addr', '')))
+        return str(ipaddress.ip_address(addr))
     except ValueError:
         return None
 
@@ -26,6 +24,7 @@ class NmapOutput():
         self.FilesFailedToImport = []
         self.FilesImported = []
         self.Hosts = {}
+        self._sortedIps = None # Cached sorted host keys, reset when hosts are added
         # Import xml files
         self.parseNmapXmlFiles(xmlFiles)
 
@@ -63,10 +62,19 @@ class NmapOutput():
             # Record that file successfully loaded
             self.FilesImported.append(nmapXmlFilename)
             # Find all hosts within xml file
-            for xHost in nmap_xml.findall('.//host'):
+            for xHost in nmap_xml.iter('host'):
+                # Read the host's direct children in one pass (much faster than repeated XPath lookups)
+                addresses = {}
+                hostState = None
+                for xChild in xHost:
+                    if xChild.tag == 'address':
+                        addresses.setdefault(xChild.get('addrtype'), xChild.get('addr'))
+                    elif xChild.tag == 'status':
+                        hostState = xChild.get('state')
+
                 # Get IP addresses (IPv4 preferred as the host key, IPv6 kept as secondary)
-                ipv4 = getValidAddress(xHost, 'ipv4')
-                ipv6 = getValidAddress(xHost, 'ipv6')
+                ipv4 = validateAddress(addresses.get('ipv4'))
+                ipv6 = validateAddress(addresses.get('ipv6'))
                 ip = ipv4 if ipv4 is not None else ipv6
                 if(ip is None):
                     print("Host found without a valid IPv4 or IPv6 address in " + nmapXmlFilename + ", skipping host", file=sys.stderr)
@@ -74,12 +82,12 @@ class NmapOutput():
                 # Add host to dictionary
                 if ip not in self.Hosts:
                     self.Hosts[ip] = NmapHost(ip)
+                    self._sortedIps = None
                 curHost = self.Hosts[ip]
                 if(ipv4 is not None and ipv6 is not None):
                     curHost.ipv6 = ipv6
-                macElement = xHost.find("address[@addrtype='mac']")
-                if(macElement is not None and macElement.get('addr')):
-                    curHost.mac = macElement.get('addr')
+                if(addresses.get('mac')):
+                    curHost.mac = addresses['mac']
                 # Record what files host was found in
                 if(nmapXmlFilename not in curHost.filesWithHost):
                     curHost.filesWithHost.append(nmapXmlFilename)
@@ -87,21 +95,24 @@ class NmapOutput():
                 # Attempt to get hostname
                 # hostname will be in nmap xml if PTR (reverse lookup) record present
                 if(curHost.hostname == '' or curHost.hostname == ip):
-                    xHostname = xHost.find('.//hostname')
+                    xHostname = next(xHost.iter('hostname'), None)
                     curHost.hostname = xHostname.get('name', ip) if xHostname is not None else ip
 
                 # Store host up status (a host is up if it was up in any file)
-                xStatus = xHost.find("status")
-                if(xStatus is not None and xStatus.get('state') == 'up'):
+                if(hostState == 'up'):
                     curHost.alive = True
 
                 # Parse ports (open and open|filtered; the latter are hidden unless requested)
-                for xPort in xHost.findall('.//port'):
-                    xState = xPort.find('.//state')
-                    state = xState.get('state') if xState is not None else None
+                for xPort in xHost.iter('port'):
+                    state = None
+                    xService = None
+                    for xChild in xPort:
+                        if xChild.tag == 'state':
+                            state = xChild.get('state')
+                        elif xChild.tag == 'service':
+                            xService = xChild
                     if state not in constants.PORT_STATES:
                         continue
-                    xService = xPort.find('.//service')
                     if xService is None:
                         xService = ET.Element('service')
                     curHost.addPort(xPort.get('protocol'), int(xPort.get('portid')), xService.get('name', ''),
@@ -132,15 +143,18 @@ class NmapOutput():
         if filters is None:
             filters = NmapFilters()
 
+        if self._sortedIps is None:
+            self._sortedIps = helpers.sortIpList(self.Hosts)
+
         matchedHosts = []
-        hostIps = helpers.sortIpList(self.Hosts)
-        for ip in hostIps:
-            host = copy.deepcopy(self.Hosts[ip])
-            if ((not host.alive) and filters.onlyAlive) or not filters.checkHost(host.getAddresses()):
+        for ip in self._sortedIps:
+            original = self.Hosts[ip]
+            if ((not original.alive) and filters.onlyAlive) or not filters.checkHost(original.getAddresses()):
                 continue
 
-            # Remove ports hidden by the open|filtered and tcpwrapped options
-            host.ports = [port for port in host.ports if filters.isPortVisible(port)]
+            # Work on a copy so per-query 'matched' flags and hidden ports don't affect stored data.
+            # Ports hidden by the open|filtered and tcpwrapped options are left out of the copy.
+            host = original.copyWithPorts([port for port in original.ports if filters.isPortVisible(port)])
 
             if filters.mustHavePorts and len(host.ports) == 0:
                 continue
@@ -168,16 +182,19 @@ class NmapOutput():
     def getServices(self, filters=None):
         '''Returns services (sorted by name) found on the ports matching filters'''
         services = {}
+        serviceHosts = {} # (service name, ip) -> host entry within that service
         for host in self.getHosts(filters):
             for port in host.ports:
                 if not port.matched:
                     continue
-                service = services.setdefault(port.service, NmapService(port.service))
+                service = services.get(port.service)
+                if service is None:
+                    service = services[port.service] = NmapService(port.service)
                 if port.portId not in service.ports:
                     service.ports.append(port.portId)
-                serviceHost = next((h for h in service.hosts if h.ip == host.ip), None)
+                serviceHost = serviceHosts.get((port.service, host.ip))
                 if serviceHost is None:
-                    serviceHost = NmapHost(host.ip)
+                    serviceHost = serviceHosts[(port.service, host.ip)] = NmapHost(host.ip)
                     service.hosts.append(serviceHost)
                 if port.portId not in serviceHost.ports:
                     serviceHost.ports.append(port.portId)
@@ -277,6 +294,13 @@ class NmapHost():
         self.matched = True # Used for filtering
         self.filesWithHost = [] # List of nmap files host was found in
 
+    def copyWithPorts(self, ports):
+        '''Returns a shallow copy of this host holding copies of the given ports'''
+        host = NmapHost.__new__(NmapHost)
+        host.__dict__.update(self.__dict__)
+        host.ports = [port.copy() for port in ports]
+        return host
+
     def getAddresses(self):
         '''Returns all IP addresses for this host'''
         return [self.ip] + ([self.ipv6] if self.ipv6 else [])
@@ -331,6 +355,11 @@ class NmapPort():
         self.version = version
         self.extraInfo = extraInfo
         self.matched = True # Used for filtering
+
+    def copy(self):
+        port = NmapPort.__new__(NmapPort)
+        port.__dict__.update(self.__dict__)
+        return port
 
     def isTcpwrapped(self):
         return self.service == constants.SERVICE_TCPWRAPPED
@@ -389,10 +418,7 @@ class NmapFilters():
         for ip in addresses:
             ipAddr = ipaddress.ip_address(ip)
             for filter in self.hosts:
-                if filter.isIp:
-                    if ipAddr == ipaddress.ip_address(filter.filter):
-                        return True
-                elif ipAddr in ipaddress.ip_network(filter.filter, strict=False):
+                if ipAddr in filter.network:
                     return True
         return False
 
@@ -401,3 +427,5 @@ class NmapHostFilter():
         self.filter = filter
         self.isIp = isIp
         self.isNetwork = not isIp
+        # A single IP is treated as a /32 (or /128) network so matching is one check
+        self.network = ipaddress.ip_network(filter, strict=False)

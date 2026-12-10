@@ -117,7 +117,7 @@ Below are additional details regarding the flags available
 	* Displays help information
 * **-l (list ips)**
 	* Lists all IP addresses and ports if the host matches the specified port and/or service filter
-* **-p / --ports [comma seperated ports]**
+* **-p / --ports [comma seperated ports or ranges, e.g. 22,80,1-1024]**
 	*  Filters output for **-l, -a, -u, -s and -e** to only include hosts which have one or more specified ports open
 * **--service [comma seperated services]**
 	*  Filters output for **-l, -a, -u, -s and -e** to only include hosts which have one or more specified services open (e.g. http/telnet/ftp)
@@ -224,10 +224,7 @@ This lists all available user configurable options:
   
 
 ### set [option] [value]
-The set command is used to set an option. Tab completion is supported for service_filter and host_filter. The service_filter attempts to complete from the following files (in order):
-* /usr/share/nmap/nmap-services
-* /etc/services
-* C:\windows\system32\drivers\etc\services
+The set command is used to set an option. Tab completion is supported for service_filter and host_filter, using the services and hosts found in the loaded scans. port_filter accepts ports and ranges, e.g. `22,80,1-1024`; an invalid value is rejected rather than silently ignored.
 
 ##### Usage:
 	np> set host_filter 74.207.244.221 
