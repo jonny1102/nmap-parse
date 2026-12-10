@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<nmaprun scanner="nmap"><host><status state="up"/><address addr="2001:db8::1" addrtype="ipv6"/><ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port></ports></host>
+<host><status state="down"/><address addr="10.0.0.10" addrtype="ipv4"/></host></nmaprun>

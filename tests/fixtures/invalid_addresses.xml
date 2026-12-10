@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<nmaprun><host><status state="up"/><address addr="1.2.3.4; echo PWNED" addrtype="ipv4"/><ports><port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port></ports></host>
+<host><status state="up"/><address addr="00:aa:bb:cc:dd:ee" addrtype="mac"/></host></nmaprun>

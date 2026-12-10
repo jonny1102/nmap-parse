@@ -1,9 +1,12 @@
-import os, sys, copy, ipaddress
+import os
+import sys
+import copy
+import ipaddress
 
 import xml.etree.ElementTree as ET
 
-from modules import constants
-from modules import helpers
+from nmap_parse import constants
+from nmap_parse import helpers
 
 def getValidAddress(xHost, addrType):
     '''Returns the normalised address of the given type for a host element, or None if missing/invalid'''
@@ -83,11 +86,10 @@ class NmapOutput():
                     curHost.filesWithHost.append(nmapXmlFilename)
 
                 # Attempt to get hostname
-                try:
-                    if(curHost.hostname == '' or curHost.hostname == ip):
-                        curHost.hostname = xHost.find('.//hostname').get('name') # hostname will be in nmap xml if PTR (reverse lookup) record present
-                except:
-                    curHost.hostname = ip
+                # hostname will be in nmap xml if PTR (reverse lookup) record present
+                if(curHost.hostname == '' or curHost.hostname == ip):
+                    xHostname = xHost.find('.//hostname')
+                    curHost.hostname = xHostname.get('name', ip) if xHostname is not None else ip
 
                 # Store host up status (a host is up if it was up in any file)
                 xStatus = xHost.find("status")
@@ -101,7 +103,7 @@ class NmapOutput():
                         curPortId = int(xPort.get('portid'))
                         curProtocol = xPort.get('protocol')
                         curService = ''
-                        if(None != xPort.find('.//service')):
+                        if(None is not xPort.find('.//service')):
                             curService = xPort.find('.//service').get('name')
                         # Store port details
                         curHost.addPort(curProtocol, curPortId, curService)
@@ -158,7 +160,7 @@ class NmapOutput():
 
     def getHosts(self, filters=None):
         '''Returns an array of hosts that match filters'''
-        if filters == None:
+        if filters is None:
             filters = NmapFilters()
 
         matchedHosts = []
@@ -192,7 +194,7 @@ class NmapOutput():
         return [host.ip for host in self.getHosts(filters) if host.alive]
 
     def getServices(self, filters=None):
-        if filters == None:
+        if filters is None:
             filters = NmapFilters()
         matchedServices = []
         for service in self.Services:
@@ -258,15 +260,15 @@ class NmapOutput():
         return fileHostDict
 
     def getHostsWithinFile(self, file, filters=None):
-        if(filters == None):
+        if(filters is None):
             filters = NmapFilters()
         return [host for host in self.getHosts(filters=filters) if file in host.filesWithHost]
 
     def getUniquePortIds(self, protocol=constants.PORT_OPT_COMBINED, filters=None, hosts=None):
         allPorts = set()
-        if(hosts == None):
+        if(hosts is None):
             hosts = self.getHosts(filters)
-        if(filters == None):
+        if(filters is None):
             filters = NmapFilters()
         for host in hosts:
             if protocol == constants.PORT_OPT_TCP:

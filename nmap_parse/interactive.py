@@ -1,13 +1,17 @@
-import random, textwrap, os, argparse, re
-import cmd2, tabulate
+import random
+import textwrap
+import os
+import re
+import cmd2
+import tabulate
 
 from typing import List
 
-from modules import helpers
-from modules import constants
-from modules import settings
-from modules import common
-from modules import nmap
+from nmap_parse import helpers
+from nmap_parse import constants
+from nmap_parse import settings
+from nmap_parse import common
+from nmap_parse import nmap
 
 class TerminalBase(cmd2.Cmd):
     def printTextOutput(self, textOutput):

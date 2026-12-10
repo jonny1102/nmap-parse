@@ -1,3 +1,0 @@
-colorama
-tabulate
-cmd2>=2.4,<5
