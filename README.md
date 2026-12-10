@@ -8,15 +8,14 @@ nmap-parse is  a python3 command line nmap XML parser. The default use of the to
 * Show open ports matching filter
 * Show unique ports for specified filter
 * View single host details
-* Ability to create new nessus policy for hosts/ports currently matching filter
 
 ## Prerequisites
 All prerequisites can be installed by running the following command:
 
     pip3 install -r requirements.txt
 
-This script requires python3 and the following modules:
-* IPy, tabulate, bs4, cmd2, cmd2-submenu, colorama, requests, urllib3
+This script requires Python 3.9+ and the following modules:
+* cmd2, tabulate, colorama
   
 ## Quick Start
 Launch interactive mode against a directory of nmap files:
@@ -36,7 +35,6 @@ Help output for nmap-parse:
 	-p PORTS, --port=PORTS
 			    Optional port filter argument e.g. 80 or 80,443
 	--service=SVCFILTER   Optional service filter argument e.g. http or ntp,http
-			    (only used in conjunction with -s)
 	-e CMD, --exec=CMD    Script or tool to run on each IP remaining after port
 			    filter is applied. IP will be appended to end of
 			    script command line
