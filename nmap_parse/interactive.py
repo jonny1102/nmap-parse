@@ -1,7 +1,6 @@
 import random
 import textwrap
 import os
-import re
 import cmd2
 import tabulate
 
@@ -71,7 +70,7 @@ class NmapTerminal(TerminalBase):
         self.add_settable(cmd2.Settable(constants.OPT_INCLUDE_PORTS, bool, "Toggles whether ports are included in 'list/services' output  [ True / False ]", self))
         self.add_settable(cmd2.Settable(constants.OPT_INCLUDE_HOSTNAME, bool, "Toggles whether hostnames are included in 'list' output  [ True / False ]", self))
         self.add_settable(cmd2.Settable(constants.OPT_SERVICE_FILTER, str, "Comma seperated list of services to show, e.g. \"http,ntp\"", self))
-        self.add_settable(cmd2.Settable(constants.OPT_PORT_FILTER, str, "Comma seperated list of ports to show, e.g. \"80,123\"", self))
+        self.add_settable(cmd2.Settable(constants.OPT_PORT_FILTER, helpers.validatePortFilter, "Comma seperated list of ports or ranges to show, e.g. \"80,123,1-1024\"", self))
         self.add_settable(cmd2.Settable(constants.OPT_HOST_FILTER, str, "Comma seperated list of hosts to show, e.g. \"127.0.0.1,127.0.0.2\"", self))
         self.add_settable(cmd2.Settable(constants.OPT_UP, bool, "When enabled, any hosts which were down will be excluded from output  [ True / False ]", self))
         self.add_settable(cmd2.Settable(constants.OPT_HAVE_PORTS, bool, "When enabled, hosts with no open ports are excluded from output  [ True / False ]", self))
@@ -125,21 +124,10 @@ class NmapTerminal(TerminalBase):
         return [text]
 
     def tryMatchService(self, text, prefix):
-        matches = []
-        try:
-            serviceFiles = ['/usr/share/nmap/nmap-services', '/etc/services', 'C:\\windows\\system32\\drivers\\etc\\services']
-            for serviceFile in serviceFiles:
-                if(os.path.isfile(serviceFile)):
-                    fhServices = open(serviceFile, 'r')
-                    tmpRegex = '(' + text + r'\S*)\s+\d+/(?:tcp|udp)'
-                    reg = re.compile(tmpRegex)
-                    for line in fhServices:
-                        matches += [match for match in reg.findall(line) if match not in matches]
-                    fhServices.close()
-                    break
-        except:
-            raise
-        return [(prefix + match) for match in matches]
+        '''Completes service names found in the loaded scans (plain prefix match, case-insensitive)'''
+        text = text.lower()
+        services = {port.service for host in self.nmapOutput.Hosts.values() for port in host.ports if port.service}
+        return [prefix + service for service in sorted(services) if service.lower().startswith(text)]
 
     # text - Current text typed for current parameter user is typing
     # line - Full command entered so far
@@ -360,16 +348,9 @@ class NmapTerminal(TerminalBase):
         return True
 
     def getPortFilter(self):
-        portFilter = []
-        rawPortFilterString = self.port_filter
-        # Check only contains valid chars
-        if(re.match(r'^([\d\s,]+)$', rawPortFilterString)):
-            # Remove any excess white space (start/end/between commas)
-            curPortFilterString = re.sub(r'[^\d,]', '', rawPortFilterString)
-            # Split filter on comma, ignore empty entries and assign to filter
-            portFilter = [int(port) for port in curPortFilterString.split(',') if len(port) > 0]
-        return portFilter
-    
+        # port_filter is validated when set, so this cannot fail
+        return helpers.parsePortFilter(self.port_filter)
+
     def getHostFilter(self):
         return helpers.stringToHostFilter(self.host_filter)
     

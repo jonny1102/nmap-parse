@@ -1,7 +1,4 @@
-from colorama import Fore
-
 PROTOCOLS = ['tcp','udp']
-TRUE_STRINGS = ["true", "yes", "t", "y", "on", "enabled", "1"]
 
 OPT_SERVICE_FILTER = "service_filter"
 OPT_PORT_FILTER = "port_filter"
@@ -40,12 +37,3 @@ TEXT_FRIENDLY = 1
 TEXT_ERROR = 2
 TEXT_SUCCESS = 3
 
-COLOUR_ERROR = Fore.RED
-COLOUR_SUCCESS = Fore.GREEN
-COLOUR_RESET = Fore.RESET
-
-EXPORT_NESSUS = 'nessus'
-EXPORT_HTML = 'html'
-EXPORT_PDF = 'pdf'
-EXPORT_CSV = 'csv'
-EXPORT_FORMATS = [EXPORT_NESSUS, EXPORT_HTML, EXPORT_PDF, EXPORT_CSV]

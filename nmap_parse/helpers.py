@@ -2,7 +2,6 @@ import os
 import re
 import sys
 import ipaddress
-import time
 import subprocess
 
 import colorama
@@ -51,6 +50,41 @@ def hprint(*args, **kwargs):
     settings.printHumanFriendlyText
     if(settings.printHumanFriendlyText):
         print(*args, **kwargs)
+
+def parsePortFilter(text):
+    '''Parses an nmap-style port list such as "22,80,1-1024" into a set of ints.
+    Raises ValueError with a readable message if any part is invalid.'''
+    ports = set()
+    for part in text.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            if '-' in part:
+                start, end = (int(value) for value in part.split('-', 1))
+            else:
+                start = end = int(part)
+        except ValueError:
+            raise ValueError("invalid port filter %r: expected ports or ranges like 22,80,1-1024" % part) from None
+        if not (0 <= start <= end <= 65535):
+            raise ValueError("invalid port filter %r: ports must be 0-65535 and ranges low-high" % part)
+        ports.update(range(start, end + 1))
+    return ports
+
+def validatePortFilter(text):
+    '''Validates a port filter string (used by the interactive shell), returning it tidied'''
+    parsePortFilter(text)
+    return ','.join(part.strip() for part in text.split(',') if part.strip())
+
+def formatPortList(ports):
+    '''Formats a collection of ports compactly, collapsing runs into ranges, e.g. "22,80-90,443"'''
+    parts = []
+    for port in sorted(ports):
+        if parts and port == parts[-1][1] + 1:
+            parts[-1][1] = port
+        else:
+            parts.append([port, port])
+    return ','.join(str(start) if start == end else '%s-%s' % (start, end) for start, end in parts)
 
 def getHeader(text):
     header = os.linesep + text + os.linesep
@@ -103,7 +137,7 @@ def getNmapFiltersString(filters):
         if filters.serviceFilterSet():
             filterString += ("Service filter [service_filter]: %s" % (filters.services)) + os.linesep
         if filters.portFilterSet():
-            filterString += ("Port filter [port_filter]: %s" % (filters.ports)) + os.linesep
+            filterString += ("Port filter [port_filter]: %s" % formatPortList(filters.ports)) + os.linesep
         if filters.mustHavePorts:
             filterString += ("Must have ports filter [have_ports]: %s" % str(filters.mustHavePorts)) + os.linesep
         if filters.onlyAlive:
@@ -335,15 +369,6 @@ def stringToHostFilter(filterString):
                     eprint("Invalid host filter option ignored: " + filter)
     return hostFilter
 
-def getJsonValue(jsonData, id):
-    if id in jsonData:
-        return jsonData[id]
-    else:
-        return ''
-
-def getEpoch():
-    return int(time.time())
-
 def getHostDetails(host):
     output = common.TextOutput()
     # Get overview
@@ -387,21 +412,6 @@ def getHostDetails(host):
             output.addMain(file)
     
     return output
-
-def wrapText(text, maxChars = 50):
-    wrappedText = ''
-    splitText = text.split()
-    curLine = ''
-    tmpLine = ''
-    for word in splitText:
-        tmpLine = "%s %s" % (curLine, word)
-        if(len(tmpLine) > maxChars):
-            wrappedText += curLine + os.linesep
-            curLine = ''
-        else:
-            curLine = tmpLine
-    # Make sure to add any text that didnt hit char limit
-    return wrappedText + " " + tmpLine 
 
 def getNmapFiles(fileOrDir, recurse=False):
     if os.path.isdir(fileOrDir):
