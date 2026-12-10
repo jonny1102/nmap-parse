@@ -96,7 +96,7 @@ def getUniquePortsOutput(hosts, option=constants.PORT_OPT_DEFAULT, filters=None)
 
 def getNmapFiltersString(filters):
     filterString = ""
-    if filters.areFiltersSet():
+    if filters.areFiltersSet() or filters.tcpwrapped != constants.TCPWRAPPED_SHOW or filters.includeOpenFiltered:
         filterString += getHeader("Output filtered by:")
         if filters.hostFilterSet():
             filterString += ("Host filter [host_filter]: %s" % ([filter.filter for filter in filters.hosts])) + os.linesep
@@ -108,6 +108,10 @@ def getNmapFiltersString(filters):
             filterString += ("Must have ports filter [have_ports]: %s" % str(filters.mustHavePorts)) + os.linesep
         if filters.onlyAlive:
             filterString += ("Up filter [only_up]: %s" % str(filters.onlyAlive)) + os.linesep
+        if filters.tcpwrapped != constants.TCPWRAPPED_SHOW:
+            filterString += ("tcpwrapped ports [tcpwrapped]: %s" % filters.tcpwrapped) + os.linesep
+        if filters.includeOpenFiltered:
+            filterString += ("Include open|filtered ports [open_filtered]: True") + os.linesep
     return filterString
 
 def printNmapFilters(filters):
@@ -116,10 +120,28 @@ def printNmapFilters(filters):
         hprint(filterString)
     
 
-def getHostListOutput(nmapOutput, includePorts = True, filters = None, includeHostname = False, isTable = False):
+def getPortString(port, markPorts=True):
+    '''Returns the port number with optional (tw)/(of) markers and colour'''
+    portString = str(port.portId)
+    if markPorts:
+        if port.isTcpwrapped():
+            portString += constants.MARKER_TCPWRAPPED
+        if port.isOpenFiltered():
+            portString += constants.MARKER_OPEN_FILTERED
+    if settings.colourSupported and port.matched:
+        if port.isTcpwrapped() or port.isOpenFiltered():
+            colour = "\033[1;33m" # yellow: open but probably not a real service / not confirmed open
+        else:
+            colour = "\033[1;32m" # green
+        portString = colour + portString + "\033[1;m"
+    return portString
+
+def getHostListOutput(nmapOutput, includePorts = True, filters = None, includeHostname = False, isTable = False, markPorts = None):
     '''Returns string representations of filtered hosts output'''
     if filters is None:
         filters = nmap.NmapFilters()
+    if markPorts is None:
+        markPorts = settings.printHumanFriendlyText
 
     output = common.TextOutput()
     output.addHumn(getNmapFiltersString(filters))
@@ -148,9 +170,7 @@ def getHostListOutput(nmapOutput, includePorts = True, filters = None, includeHo
         for protocol in constants.PROTOCOLS: 
             fullPortsString = ''
             for port in [port for port in host.ports if port.protocol == protocol]:
-                tmpPortString = str(port.portId) 
-                if(settings.colourSupported and port.matched):
-                    tmpPortString = "\033[1;32m" + tmpPortString + "\033[1;m"
+                tmpPortString = getPortString(port, markPorts)
                 if len(fullPortsString) > 0:
                     fullPortsString += ","
                 fullPortsString += tmpPortString
@@ -168,6 +188,11 @@ def getHostListOutput(nmapOutput, includePorts = True, filters = None, includeHo
             else:
                 output.addMain(hostOutput[0])
     return output
+
+def getTcpwrappedOnlyHosts(nmapOutput, filters=None):
+    '''Returns IPs of matching hosts whose open ports are all tcpwrapped (usually a firewall/proxy accepting every connection)'''
+    return [host.ip for host in nmapOutput.getHosts(filters)
+            if host.ports and all(port.isTcpwrapped() for port in host.ports)]
 
 def printHosts(nmapOutput, includePorts = True, filters=None):
     textOutput = getHostListOutput(nmapOutput, includePorts=includePorts, filters=filters)
@@ -331,16 +356,27 @@ def getHostDetails(host):
     if(host.hostname and host.ip != host.hostname):
         output.addMain("Hostname: %s" % host.hostname)
     output.addMain("State: %s" % host.getState())
-    openTcp = len(host.getUniquePortIds(constants.PORT_OPT_TCP))
-    openUdp = len(host.getUniquePortIds(constants.PORT_OPT_UDP))
-    output.addMain("TCP ports open: %s" % openTcp)
-    output.addMain("UDP ports open: %s" % openUdp)
-    output.addMain("Total ports open: %s" % (openTcp + openUdp))
+    totalOpen = 0
+    for protocol in constants.PROTOCOLS:
+        ports = [port for port in host.ports if port.protocol == protocol]
+        openPorts = [port for port in ports if not port.isOpenFiltered()]
+        totalOpen += len(openPorts)
+        notes = []
+        tcpwrappedCount = len([port for port in openPorts if port.isTcpwrapped()])
+        if tcpwrappedCount:
+            notes.append("%s tcpwrapped" % tcpwrappedCount)
+        openFilteredCount = len(ports) - len(openPorts)
+        if openFilteredCount:
+            notes.append("+%s open|filtered" % openFilteredCount)
+        output.addMain("%s ports open: %s%s" % (protocol.upper(), len(openPorts), " (%s)" % ", ".join(notes) if notes else ""))
+    output.addMain("Total ports open: %s" % totalOpen)
 
-    # Output port details
+    # Output port details (all recorded ports, regardless of filter options)
     output.addHumn(getHeader("Ports / Services"))
-    portTableHeaders = ['Port', 'Protocol', 'Service']
-    output.addMain(tabulate.tabulate([[port.portId, port.protocol, port.service] for port in host.ports], headers = portTableHeaders, tablefmt="github"))
+    portTableHeaders = ['Port', 'Protocol', 'State', 'Service', 'Version']
+    portRows = [[port.portId, port.protocol, port.state, port.service, port.getVersionString()]
+                for port in sorted(host.ports, key=lambda port: (port.protocol, port.portId))]
+    output.addMain(tabulate.tabulate(portRows, headers = portTableHeaders, tablefmt="github"))
 
     # Output files found in
     output.addHumn(getHeader("Files Containing Host"))

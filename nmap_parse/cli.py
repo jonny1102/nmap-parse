@@ -10,6 +10,7 @@ import sys
 from argparse import ArgumentParser
 
 from nmap_parse import __version__
+from nmap_parse import constants
 from nmap_parse import interactive
 from nmap_parse import settings
 from nmap_parse import helpers
@@ -21,6 +22,10 @@ def buildParser():
     parser.add_argument("files", nargs="*", metavar="FILE_OR_DIR", help="nmap XML files or directories containing XML files")
     parser.add_argument("-p", "--port", dest="ports", help="Optional port filter argument e.g. 80 or 80,443", metavar="PORTS")
     parser.add_argument("--service", dest="svcFilter", help="Optional service filter argument e.g. http or ntp,http")
+    parser.add_argument("--tcpwrapped", choices=constants.TCPWRAPPED_OPTIONS, default=constants.TCPWRAPPED_SHOW,
+                        help="How to treat tcpwrapped ports: show them marked (tw) (default), hide them, or only show them")
+    parser.add_argument("--open-filtered", dest="openFiltered", action="store_true",
+                        help="Include open|filtered ports (usually UDP), marked (of)")
     parser.add_argument("-e","--exec", dest="cmd", help="Script or tool to run on each IP remaining after port filter is applied. IP will be appended to end of script command line", metavar="CMD")
     parser.add_argument("-l","--iplist", dest="ipList", action="store_true", help="Print plain list of matching IPs")
     parser.add_argument("-a","--alive-hosts", dest="aliveHosts", action="store_true", help="Print plain list of all alive IPs")
@@ -57,6 +62,8 @@ def main(argv=None):
         sys.exit(1)
 
     filters = nmap.NmapFilters()
+    filters.tcpwrapped = options.tcpwrapped
+    filters.includeOpenFiltered = options.openFiltered
     if not options.interactive:
         # Check if only specific ports should be parsed
         if options.ports:
@@ -96,6 +103,8 @@ def main(argv=None):
         defaultFilters = nmap.NmapFilters()
         defaultFilters.onlyAlive = False
         defaultFilters.mustHavePorts = False
+        defaultFilters.tcpwrapped = filters.tcpwrapped
+        defaultFilters.includeOpenFiltered = filters.includeOpenFiltered
         helpers.printHosts(nmapOutput, filters=defaultFilters)
         helpers.printUniquePorts(nmapOutput.getHostDictionary(), filters=defaultFilters)
 
@@ -118,6 +127,9 @@ def main(argv=None):
         helpers.hprint("\nSummary\n-------")
         helpers.hprint("Total hosts: %s" % str(len(nmapOutput.Hosts)))
         helpers.hprint("Alive hosts: %s" % str(len(nmapOutput.getAliveHosts(filters))))
+        tcpwrappedOnly = helpers.getTcpwrappedOnlyHosts(nmapOutput, filters)
+        if tcpwrappedOnly and filters.tcpwrapped == constants.TCPWRAPPED_SHOW:
+            helpers.hprint("Hosts with only tcpwrapped ports: %s (--tcpwrapped hide excludes them)" % len(tcpwrappedOnly))
 
 def enterInteractiveShell(nmapOutput):
     prompt = interactive.NmapTerminal(nmapOutput)

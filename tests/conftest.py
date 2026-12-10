@@ -28,8 +28,18 @@ def scan_b():
 
 
 @pytest.fixture
+def scan_c():
+    return str(FIXTURES / "scan_c.xml")
+
+
+@pytest.fixture
 def both_scans(scan_a, scan_b):
     return nmap.NmapOutput([scan_a, scan_b])
+
+
+@pytest.fixture
+def all_scans(scan_a, scan_b, scan_c):
+    return nmap.NmapOutput([scan_a, scan_b, scan_c])
 
 
 def filters(**kwargs):
